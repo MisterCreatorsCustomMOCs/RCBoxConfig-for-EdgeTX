@@ -2,7 +2,7 @@
 
 # RC Box Config
 
-**Version 1.0** · EdgeTX Lua tool · made by **MisterCreators Custom MOCs** ([mistercreator.de](https://mistercreator.de))
+**Version 1.1** · EdgeTX Lua tool · made by **MisterCreators Custom MOCs** ([mistercreator.de](https://mistercreator.de))
 
 RC Box Config sets up the **RC Box Mini 2.0** right from the transmitter. Every motor port gets
 its own mode: normal, extra power for crawling, automatic stop at the end stop, or light output

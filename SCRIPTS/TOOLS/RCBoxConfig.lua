@@ -1,4 +1,4 @@
--- RC Box Config v1.0 for EdgeTX
+-- RC Box Config v1.1 for EdgeTX
 -- by MisterCreators Custom MOCs (mistercreator.de)
 local toolName = "TNS|RC Box Config|TNE"
 --
@@ -17,7 +17,7 @@ local toolName = "TNS|RC Box Config|TNE"
 -- Settings of every model are saved in /SCRIPTS/RCBoxConfig/RCBoxConfig.cfg
 
 local APP_NAME = "RC Box Config"
-local VERSION  = "v1.0"
+local VERSION  = "v1.1"
 local CREDIT   = "by MisterCreators Custom MOCs"
 
 ---------------------------------------------------------------------
@@ -257,39 +257,65 @@ local function fid(name)
   return f and f.id
 end
 
+-- EdgeTX finds a sensor by name, and with equal names (7x "Curr", 2x "RPM") always the first one.
+-- So the sensors are read by their slot: source id = first telemetry source + 3 * slot.
+local telBase                  -- source id of slot 0
+
+local function slotId(slot)
+  if telBase then return telBase + 3 * slot end
+  local f = getFieldInfo("telem" .. (slot + 1))   -- newer EdgeTX: telemetry source by number
+  return f and f.id
+end
+
 local function findSensors()
   sens = {}
-  local byName = true
-  for i, n in ipairs(SN) do
-    sens[i] = fid(n)
-    if not sens[i] then byName = false end
-  end
-  if not byName then
-    sens = {}
-    local list = {}
-    for i = 0, 59 do
-      local s = model.getSensor(i)
-      if s and s.name and s.name ~= "" then list[#list + 1] = s end
+  telBase = nil
+  local list = {}
+  for i = 0, 59 do
+    local s = model.getSensor(i)
+    if s and s.name and s.name ~= "" then
+      s.slot = i
+      list[#list + 1] = s
     end
+  end
+  -- base id from a sensor with a unique name (works on every EdgeTX version)
+  local count = {}
+  for _, s in ipairs(list) do count[s.name] = (count[s.name] or 0) + 1 end
+  for _, s in ipairs(list) do
+    if count[s.name] == 1 then
+      local id = fid(s.name)
+      if id then telBase = id - 3 * s.slot; break end
+    end
+  end
+
+  -- 1) own names (Batt, P1 ...), only if all of them exist once
+  local byName = true
+  for _, n in ipairs(SN) do
+    if count[n] ~= 1 then byName = false end
+  end
+  if byName then
+    for i, n in ipairs(SN) do sens[i] = fid(n) end
+  else
+    -- 2) by type and order: 7 currents, the voltage before them, 2 raw values after them
     local firstA, lastA
     local amps = {}
     for i, s in ipairs(list) do
       if s.unit == 2 then
-        amps[#amps + 1] = s.name
+        amps[#amps + 1] = s
         firstA = firstA or i
         lastA = i
       end
     end
     if #amps >= 7 then
-      for k = 1, 7 do sens[1 + k] = fid(amps[#amps - 7 + k]) end    -- the last 7 current sensors
-      for i = firstA - 1, 1, -1 do                                   -- voltage before the currents
-        if list[i].unit == 1 then sens[1] = fid(list[i].name); break end
+      for k = 1, 7 do sens[1 + k] = slotId(amps[#amps - 7 + k].slot) end
+      for i = firstA - 1, 1, -1 do
+        if list[i].unit == 1 then sens[1] = slotId(list[i].slot); break end
       end
       local r = 0
-      for i = lastA + 1, #list do                                    -- 2 raw sensors after the currents
+      for i = lastA + 1, #list do
         if list[i].unit == 0 and list[i].prec == 0 and r < 2 then
           r = r + 1
-          sens[8 + r] = fid(list[i].name)
+          sens[8 + r] = slotId(list[i].slot)
         end
       end
     end
