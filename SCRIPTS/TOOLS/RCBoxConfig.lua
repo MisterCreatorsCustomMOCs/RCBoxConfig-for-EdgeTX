@@ -17,7 +17,7 @@ local toolName = "TNS|RC Box Config|TNE"
 -- Settings of every model are saved in /SCRIPTS/RCBoxConfig/RCBoxConfig.cfg
 
 local APP_NAME = "RC Box Config"
-local VERSION  = "v1.2"
+local VERSION  = "v1.3"
 local CREDIT   = "by MisterCreators Custom MOCs"
 
 ---------------------------------------------------------------------
@@ -72,7 +72,7 @@ local TXT = {
     unsure = "Endlage kaum erkennbar (%s) - Werte pruefen", timeout = "Zeit abgelaufen",
     noTelTeach = "Keine Telemetrie: Taste nach jeder Endlage druecken (4x)",
     oldFw = "Box-Firmware zu alt (< 0.4) - bitte updaten",
-    rUnsure = "unsicher",
+    rUnsure = "unsicher", rWait = "misst bei Hebel neutral ...",
     bright = "Helligkeit", pat = "Muster (oben)", lightHint = "Kanal unten = aus, Mitte = an, oben = Muster",
     batType = "Akkutyp", softLow = "Weiche Unterspannung", on = "An", off = "Aus",
     softHint = "Erst 50 % Leistung + LEDs blinken, dann aus",
@@ -111,7 +111,7 @@ local TXT = {
     unsure = "End stop hard to detect (%s) - check values", timeout = "Timed out",
     noTelTeach = "No telemetry: tap after every end stop (4x)",
     oldFw = "Box firmware too old (< 0.4) - please update",
-    rUnsure = "unsure",
+    rUnsure = "unsure", rWait = "measuring at stick neutral ...",
     bright = "Brightness", pat = "Pattern (high)", lightHint = "Channel low = off, middle = on, high = pattern",
     batType = "Battery type", softLow = "Soft undervoltage", on = "On", off = "Off",
     softHint = "First 50 % power + LEDs blink, then off",
@@ -603,7 +603,7 @@ local function drawTx(by)
   elseif p.typ == PT_CONFIRM then what = T("sending") .. ": " .. T("reached")
   elseif p.typ == PT_CMD then what = T("sending") .. " ..."
   else what = T("sending") .. ": " .. T("portT") .. " " .. p.typ end
-  text(10, by + 6, what .. "  (" .. tx.pi .. "/" .. #tx.list .. ")", C.white)
+  text(10, by + 6, what .. "  (" .. math.min(tx.pi, #tx.list) .. "/" .. #tx.list .. ")", C.white)
   local bw = W - 140
   rect(10, by + 32, bw, 12, C.btnOff)
   rect(10, by + 32, bw * pct / 100, 12, C.accent)
@@ -985,7 +985,9 @@ local function drawPort()
       if m == M_CRAWL then
         local r = tel.r[sel]
         local rs = T("noMotor")
-        if r and r > 0 then
+        if r == 511 then
+          rs = T("rWait")
+        elseif r and r > 0 then
           rs = string.format("%.1f Ohm", r / 10) .. (tel.rv[sel] and "" or " (" .. T("rUnsure") .. ")")
         end
         l1 = l1 .. "   " .. T("rOhm") .. " " .. rs
