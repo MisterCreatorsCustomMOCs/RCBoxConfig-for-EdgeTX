@@ -17,7 +17,7 @@ local toolName = "TNS|RC Box Config|TNE"
 -- Settings of every model are saved in /SCRIPTS/RCBoxConfig/RCBoxConfig.cfg
 
 local APP_NAME = "RC Box Config"
-local VERSION  = "v1.1"
+local VERSION  = "v1.2"
 local CREDIT   = "by MisterCreators Custom MOCs"
 
 ---------------------------------------------------------------------
@@ -34,15 +34,18 @@ local GAP       = 25                        -- pause between packets (10 ms)
 local ACK_WAIT  = 200                       -- wait for the acknowledge (10 ms)
 
 -- protocol (same as the firmware)
-local PT_GLOBAL, PT_CMD = 0, 7
-local CMD_MEASURE_R, CMD_DEFAULTS = 1, 2
+local PT_GLOBAL, PT_CONFIRM, PT_CMD = 0, 6, 7
+local CMD_MEASURE_R, CMD_DEFAULTS, CMD_TEACH, CMD_TEACH_ABORT = 1, 2, 3, 4
+local NP = 10                               -- bytes per port (firmware 0.4+)
 local LEVEL = {}                            -- 32 levels in %, index 0..31
 for L = 0, 31 do LEVEL[L] = math.floor(-100 + L * 200 / 31 + 0.5) end
 
 -- modes (same numbers as the firmware)
 local M_NORMAL, M_CRAWL, M_END, M_LIGHT = 0, 1, 2, 3
-local DEFAULT_PORT = { 0, 0, 0, 0, 0, 100, 0, 0 }   -- mode, flags, rampUp, rampDown, minStart, maxPower, p1, p2
-local MODE_P = { [0] = { 0, 0 }, [1] = { 70, 0 }, [2] = { 8, 6 }, [3] = { 60, 0 } }   -- p1/p2 defaults per mode
+-- mode, flags, rampUp, rampDown, minStart, maxPower, p1, p2, p3, p4
+local DEFAULT_PORT = { 0, 0, 0, 0, 0, 100, 0, 0, 0, 0 }
+local MODE_P = { [0] = { 0, 0, 0, 0 }, [1] = { 70, 0, 0, 0 }, [2] = { 80, 6, 80, 0 }, [3] = { 60, 0, 0, 0 } }   -- p1-p4 per mode
+local P4_LEARNED, P4_KEEP = 1, 2
 
 ---------------------------------------------------------------------
 -- Texts
@@ -59,6 +62,17 @@ local TXT = {
     portT = "Port", start = "Anlauf", max = "Max. Leistung", rampUp = "Rampe hoch", rampDown = "Rampe runter",
     neutral = "Neutral", brake = "Bremse", coast = "Freilauf",
     gain = "Kraft-Zuschlag", curLim = "Abschaltstrom", time = "Abschaltzeit",
+    curFwd = "Strom vor", curRev = "Strom zurueck", learned = "eingelernt",
+    teach = "Einlernen", teachT = "Endlage einlernen", reached = "Endlage erreicht",
+    teachHint = "Box faehrt selbst 2x vor und 2x zurueck. Jedes Mal, wenn die Endlage erreicht ist: Taste druecken.",
+    teachHint2 = "Abbruch: Knueppel bewegen oder Abbrechen",
+    tState = { [0] = "Startet ...", "Faehrt - Endlage erreicht? Taste!", "Drueckt gegen Endlage ...", "Pause ...",
+               "Fertig - gespeichert", "Abgebrochen" },
+    run = "Fahrt", fwd = "vor", rev = "zurueck", motor = "Motor",
+    unsure = "Endlage kaum erkennbar (%s) - Werte pruefen", timeout = "Zeit abgelaufen",
+    noTelTeach = "Keine Telemetrie: Taste nach jeder Endlage druecken (4x)",
+    oldFw = "Box-Firmware zu alt (< 0.4) - bitte updaten",
+    rUnsure = "unsicher",
     bright = "Helligkeit", pat = "Muster (oben)", lightHint = "Kanal unten = aus, Mitte = an, oben = Muster",
     batType = "Akkutyp", softLow = "Weiche Unterspannung", on = "An", off = "Aus",
     softHint = "Erst 50 % Leistung + LEDs blinken, dann aus",
@@ -87,6 +101,17 @@ local TXT = {
     portT = "Port", start = "Start power", max = "Max power", rampUp = "Ramp up", rampDown = "Ramp down",
     neutral = "Neutral", brake = "Brake", coast = "Coast",
     gain = "Power boost", curLim = "Stop current", time = "Stop time",
+    curFwd = "Current fwd", curRev = "Current rev", learned = "learned",
+    teach = "Teach", teachT = "Teach end stop", reached = "End stop reached",
+    teachHint = "The box drives 2x forward and 2x back by itself. Every time the end stop is reached: tap the button.",
+    teachHint2 = "Abort: move the stick or Cancel",
+    tState = { [0] = "Starting ...", "Driving - end stop reached? Tap!", "Pushing against end stop ...", "Pause ...",
+               "Done - saved", "Canceled" },
+    run = "Run", fwd = "fwd", rev = "rev", motor = "Motor",
+    unsure = "End stop hard to detect (%s) - check values", timeout = "Timed out",
+    noTelTeach = "No telemetry: tap after every end stop (4x)",
+    oldFw = "Box firmware too old (< 0.4) - please update",
+    rUnsure = "unsure",
     bright = "Brightness", pat = "Pattern (high)", lightHint = "Channel low = off, middle = on, high = pattern",
     batType = "Battery type", softLow = "Soft undervoltage", on = "On", off = "Off",
     softHint = "First 50 % power + LEDs blink, then off",
@@ -128,7 +153,8 @@ local tx                       -- running transmission
 local cache                    -- drawn box (display list)
 local sens = {}                -- telemetry field ids
 local sensOk = false
-local tel = { r = {}, blk = {}, ovl = {} }
+local tel = { r = {}, rv = {}, blk = {}, ovl = {}, page = {} }
+local teachSent = 0            -- confirms sent in this teach-in
 
 local function T(k) return TXT[lang][k] or k end
 
@@ -157,6 +183,18 @@ end
 local function band(a, b) return bit32.band(a, b) end
 local function rshift(a, n) return bit32.rshift(a, n) end
 
+local openTeach                -- defined below
+
+-- +/- acceleration: repeated taps on the same button get bigger steps
+local accKey, accT, accN = nil, 0, 0
+local function accel(key)
+  local now = getTime()
+  if key == accKey and now - accT < 60 then accN = accN + 1 else accN = 0 end
+  accKey, accT = key, now
+  if accN >= 12 then return 10 elseif accN >= 5 then return 5 end
+  return 1
+end
+
 local function modeColor(m)
   if m == M_CRAWL then return C.accent
   elseif m == M_END then return C.danger
@@ -171,7 +209,7 @@ local function newCfg()
   local c = { bat = 0, flags = 1, ports = {} }
   for i = 1, 4 do
     c.ports[i] = {}
-    for k = 1, 8 do c.ports[i][k] = DEFAULT_PORT[k] end
+    for k = 1, NP do c.ports[i][k] = DEFAULT_PORT[k] end
   end
   return c
 end
@@ -179,18 +217,24 @@ end
 local function toHex(c)
   local t = { string.format("%02X%02X", c.bat, c.flags) }
   for i = 1, 4 do
-    for k = 1, 8 do t[#t + 1] = string.format("%02X", c.ports[i][k]) end
+    for k = 1, NP do t[#t + 1] = string.format("%02X", c.ports[i][k]) end
   end
   return table.concat(t)
 end
 
+-- 84 hex = 10 bytes per port (1.2+), 68 hex = old 8 bytes per port (1.0/1.1)
 local function fromHex(s)
   if #s < 68 then return nil end
+  local n = (#s >= 84) and NP or 8
   local function b(i) return tonumber(string.sub(s, i * 2 + 1, i * 2 + 2), 16) or 0 end
   local c = newCfg()
   c.bat, c.flags = b(0), b(1)
   for i = 1, 4 do
-    for k = 1, 8 do c.ports[i][k] = b(1 + (i - 1) * 8 + k) end
+    local p = c.ports[i]
+    for k = 1, n do p[k] = b(1 + (i - 1) * n + k) end
+    if n == 8 and p[1] == M_END then                 -- old: x0.1 A, one limit
+      p[7] = math.min(255, p[7] * 10); p[9] = p[7]; p[10] = 0
+    end
   end
   return c
 end
@@ -339,14 +383,40 @@ local function boxState()
   return F(v)
 end
 
+local function protoV2()
+  local st = boxState()
+  return st ~= nil and band(st, 0x4000) ~= 0
+end
+
 local function readInfo()
   local v = val(10)
   if not v then return end
   v = F(v)
-  local p = band(rshift(v, 13), 3) + 1
-  tel.r[p] = band(v, 2047)
-  tel.blk[p] = band(v, 4096) ~= 0
-  tel.ovl[p] = band(v, 2048) ~= 0
+  if not protoV2() then                              -- firmware 0.3
+    local p = band(rshift(v, 13), 3) + 1
+    tel.r[p] = band(v, 2047)
+    tel.rv[p] = tel.r[p] > 0
+    tel.blk[p] = band(v, 4096) ~= 0
+    tel.ovl[p] = band(v, 2048) ~= 0
+    return
+  end
+  local pg = band(rshift(v, 12), 7)
+  local d = band(v, 4095)
+  tel.page[pg] = d
+  if pg < 4 then
+    local p = pg + 1
+    tel.blk[p] = band(d, 2048) ~= 0
+    tel.ovl[p] = band(d, 1024) ~= 0
+    tel.rv[p] = band(d, 512) ~= 0
+    tel.r[p] = band(d, 511)
+  end
+end
+
+-- teach-in state from telemetry: state, port, run, result
+local function teachInfo()
+  local d = tel.page[4]
+  if not d then return nil end
+  return band(d, 7), band(rshift(d, 3), 3) + 1, band(rshift(d, 5), 7), band(rshift(d, 8), 15)
 end
 
 ---------------------------------------------------------------------
@@ -401,16 +471,22 @@ local function packet(typ, payload)
 end
 
 local function globalPacket() local c = cfgs[box]; return packet(PT_GLOBAL, { c.bat, c.flags, 0, 0 }) end
-local function portPacket(i) return packet(i, cfgs[box].ports[i]) end
+local function portPacket(i)
+  local p = cfgs[box].ports[i]
+  local b = {}
+  for k = 1, NP do b[k] = p[k] end
+  return packet(i, b)
+end
 
-local function txStart(list)
+local function txStart(list, noAck)
   if tx then return end
-  local st = telActive() and boxState()
+  local st = (not noAck) and telActive() and boxState()
   tx = { list = list, pi = 1, si = 0, nextT = 0, phase = "sym", box = box,
          ack0 = st and band(rshift(st, 8), 15) }
   local n = 0
   for _, p in ipairs(list) do n = n + #p.syms end
   tx.total, tx.done = n, 0
+  tx.noAck = noAck
 end
 
 local function txFinish(msg)
@@ -450,7 +526,9 @@ local function txUpdate()
   else
     tx.pi = tx.pi + 1
     if tx.pi > #tx.list then
-      if tx.ack0 then
+      if tx.noAck then
+        txFinish()
+      elseif tx.ack0 then
         tx.phase = "ack"
         tx.nextT = now + ACK_WAIT
       else
@@ -522,6 +600,7 @@ local function drawTx(by)
   local what
   if tx.phase == "ack" then what = T("waitAck")
   elseif p.typ == PT_GLOBAL then what = T("sending") .. ": " .. T("general")
+  elseif p.typ == PT_CONFIRM then what = T("sending") .. ": " .. T("reached")
   elseif p.typ == PT_CMD then what = T("sending") .. " ..."
   else what = T("sending") .. ": " .. T("portT") .. " " .. p.typ end
   text(10, by + 6, what .. "  (" .. tx.pi .. "/" .. #tx.list .. ")", C.white)
@@ -748,6 +827,7 @@ local function syncText()
   if box == 2 then return T("telSlave"), C.text end
   if not telActive() then return T("telNone"), C.text end
   local st = boxState()
+  if st and band(st, 0x4000) == 0 then return T("oldFw"), C.warn end
   if st then
     for i = 1, 4 do
       if band(rshift(st, (i - 1) * 2), 3) ~= cfgs[box].ports[i][1] then return T("diff"), C.warn end
@@ -828,7 +908,7 @@ local function drawPort()
     if p[k] ~= v then p[k] = v; changed(sel) end
   end
   local function adj(k, d, lo, hi)
-    return function() set(k, math.max(lo, math.min(hi, p[k] + d))) end
+    return function() set(k, math.max(lo, math.min(hi, p[k] + d * accel(k * 100 + (d > 0 and 1 or 0))))) end
   end
 
   titleBar(T("portT") .. " " .. sel .. "  ·  CH" .. chOf(sel), function() screen = "main" end)
@@ -841,7 +921,7 @@ local function drawPort()
     button(10 + m * (bw + 6), my, bw, mh, T("mode")[m], function()
       if p[1] ~= m then
         p[1] = m
-        p[7], p[8] = MODE_P[m][1], MODE_P[m][2]
+        p[7], p[8], p[9], p[10] = MODE_P[m][1], MODE_P[m][2], MODE_P[m][3], MODE_P[m][4]
         changed(sel)
       end
     end, p[1] == m and "primary" or "off")
@@ -869,8 +949,16 @@ local function drawPort()
     if m == M_CRAWL then
       cells[#cells + 1] = { "num", T("gain"), p[7] .. " %", adj(7, -10, 0, 100), adj(7, 10, 0, 100) }
     elseif m == M_END then
-      cells[#cells + 1] = { "num", T("curLim"), string.format("%.1f A", p[7] / 10), adj(7, -1, 1, 50), adj(7, 1, 1, 50) }
+      local function setL(k, d)   -- manual change: no longer "learned"
+        return function()
+          set(k, math.max(5, math.min(255, p[k] + d * accel(k * 100 + (d > 0 and 1 or 0)))))
+          p[10] = 0
+        end
+      end
+      local lt = band(p[10], P4_LEARNED) ~= 0 and " *" or ""
       cells[#cells + 1] = { "num", T("time"), string.format("%.2f s", p[8] * 0.05), adj(8, -1, 1, 40), adj(8, 1, 1, 40) }
+      cells[#cells + 1] = { "num", T("curFwd"), string.format("%.2f A", p[7] / 100) .. lt, setL(7, -1), setL(7, 1) }
+      cells[#cells + 1] = { "num", T("curRev"), string.format("%.2f A", p[9] / 100) .. lt, setL(9, -1), setL(9, 1) }
     end
   end
   for k, e in ipairs(cells) do
@@ -896,7 +984,11 @@ local function drawPort()
     if box == 1 and telActive() then
       if m == M_CRAWL then
         local r = tel.r[sel]
-        l1 = l1 .. "   " .. T("rOhm") .. " " .. ((r and r > 0) and string.format("%.1f Ohm", r / 10) or T("noMotor"))
+        local rs = T("noMotor")
+        if r and r > 0 then
+          rs = string.format("%.1f Ohm", r / 10) .. (tel.rv[sel] and "" or " (" .. T("rUnsure") .. ")")
+        end
+        l1 = l1 .. "   " .. T("rOhm") .. " " .. rs
       end
       if tel.blk[sel] then l1 = l1 .. "   " .. T("blocked") .. "!" end
       if tel.ovl[sel] then l1 = l1 .. "   " .. T("overload") .. "!" end
@@ -904,6 +996,106 @@ local function drawPort()
     text(10, by + 6, l1, C.white)
     text(10, by + 30, dirty[box][sel] and T("unsent") or T("synced"), SMLSIZE + (dirty[box][sel] and C.accent or C.text))
     button(W - 134, by + 7, 126, 40, T("send"), function() txStart({ portPacket(sel) }) end, "primary")
+    if m == M_END then
+      button(W - 134 - 118, by + 7, 110, 40, T("teach"), function() openTeach() end, nil, true)
+    end
+  end
+  drawToast(by - 30)
+end
+
+---------------------------------------------------------------------
+-- Teach-in of the end stop
+---------------------------------------------------------------------
+openTeach = function()
+  if tx then return end
+  local list = {}
+  if dirty[box][sel] then list[#list + 1] = portPacket(sel) end   -- mode + max power first
+  list[#list + 1] = packet(PT_CMD, { CMD_TEACH, sel - 1 })
+  tel.page[4] = nil
+  teachSent = 0
+  screen = "teach"
+  txStart(list, true)
+end
+
+local function drawTeach()
+  lcd.clear(C.bg)
+  local p = cfgs[box].ports[sel]
+  local st, port, run, res = teachInfo()
+  local live = telActive() and protoV2() and st ~= nil and port == sel
+  local function leave()
+    if tx then return end
+    if live and st >= 0 and st <= 3 then txStart({ packet(PT_CMD, { CMD_TEACH_ABORT, 0 }) }, true) end
+    screen = "port"
+  end
+  titleBar(T("teachT") .. "  ·  " .. T("portT") .. " " .. sel, leave)
+  local y = 44
+
+  -- hint (two lines)
+  local hint = T("teachHint")
+  local cut = string.find(hint, " ", math.floor(#hint / 2), true) or #hint
+  text(10, y, string.sub(hint, 1, cut), SMLSIZE + C.text)
+  text(10, y + 16, string.sub(hint, cut + 1), SMLSIZE + C.text)
+  text(10, y + 32, live and T("teachHint2") or T("noTelTeach"), SMLSIZE + (live and C.text or C.warn))
+  y = y + 56
+
+  -- state
+  if live then
+    local stTxt = T("tState")[st] or "?"
+    if st == 5 and band(res, 8) ~= 0 then stTxt = stTxt .. " (" .. T("timeout") .. ")" end
+    local col = (st == 4) and C.live or ((st == 5) and C.warn or C.white)
+    text(10, y, stTxt, col)
+    if st >= 1 and st <= 3 then
+      local r = math.min(run, 3)
+      text(W - 10, y, T("run") .. " " .. (r + 1) .. "/4  " .. ((r % 2 == 0) and T("fwd") or T("rev")),
+           RIGHT + C.text)
+      local i = tel.page[5]
+      text(10, y + 24, T("motor") .. ": " .. (i and string.format("%.2f A", i / 100) or "-- A"), C.white)
+    end
+    if st == 4 then
+      local a, b = tel.page[6], tel.page[7]
+      if a and b then
+        local fw, rv = band(a, 255), band(b, 255)
+        local tt = band(rshift(a, 8), 15) + band(rshift(b, 8), 15) * 16
+        if p[10] ~= P4_LEARNED or p[7] ~= fw or p[9] ~= rv or p[8] ~= tt then
+          p[7], p[9], p[8], p[10] = fw, rv, tt, P4_LEARNED
+          saveCfg()
+        end
+        text(10, y + 24, string.format("%s %.2f A   %s %.2f A   %.2f s", T("fwd"), fw / 100, T("rev"), rv / 100, tt * 0.05),
+             C.white)
+      end
+      local u = {}
+      if band(res, 1) ~= 0 then u[#u + 1] = T("fwd") end
+      if band(res, 2) ~= 0 then u[#u + 1] = T("rev") end
+      if #u > 0 then text(10, y + 48, string.format(T("unsure"), table.concat(u, "/")), SMLSIZE + C.warn) end
+    end
+  else
+    text(10, y, string.format("%d / 4", teachSent), C.white)
+  end
+
+  -- buttons
+  local by = H - 54
+  rect(0, by, W, 54, C.bar)
+  if tx then
+    drawTx(by)
+  else
+    local running = (not live) or (st <= 3)
+    if running then
+      button(8, by + 7, W - 8 - 150, 40, T("reached"), function()
+        teachSent = teachSent + 1
+        if not live and teachSent >= 4 then             -- without telemetry the box keeps the learned values
+          p[10] = bit32.bor(P4_LEARNED, P4_KEEP)
+          saveCfg()
+        end
+        txStart({ packet(PT_CONFIRM, {}) }, true)
+      end, "primary")
+      button(W - 134, by + 7, 126, 40, T("cancel"), function()
+        txStart({ packet(PT_CMD, { CMD_TEACH_ABORT, 0 }) }, true)
+        if not live then screen = "port" end
+      end, "danger")
+    else
+      button(W - 134, by + 7, 126, 40, "OK", function() screen = "port" end, "primary")
+      button(W - 134 - 140, by + 7, 132, 40, T("teach"), function() openTeach() end, nil, true)
+    end
   end
   drawToast(by - 30)
 end
@@ -956,13 +1148,13 @@ local function drawGlobal()
     drawTx(by)
   else
     button(8, by + 7, 128, 40, T("measureR"), function()
-      txStart({ packet(PT_CMD, { CMD_MEASURE_R }) }) end, nil, true)
+      txStart({ packet(PT_CMD, { CMD_MEASURE_R, 0 }) }) end, nil, true)
     button(142, by + 7, 140, 40, sure and T("defaults") .. "?" or T("defaults"), function()
       if sure then
         sure = false
         cfgs[box] = newCfg()
         saveCfg()
-        txStart({ packet(PT_CMD, { CMD_DEFAULTS }) })
+        txStart({ packet(PT_CMD, { CMD_DEFAULTS, 0 }) })
       else
         sure = true
         toastMsg(T("sureDef"))
@@ -1015,7 +1207,10 @@ local lastFind = 0
 
 local function run(event, touchState)
   if event == EVT_VIRTUAL_EXIT then
-    if screen ~= "main" then
+    if screen == "teach" then
+      if not tx then screen = "port" end
+      event = 0
+    elseif screen ~= "main" then
       screen = "main"
       event = 0
     elseif not tx then
@@ -1058,6 +1253,8 @@ local function run(event, touchState)
     drawPort()
   elseif screen == "global" then
     drawGlobal()
+  elseif screen == "teach" then
+    drawTeach()
   else
     drawMain()
   end

@@ -2,7 +2,7 @@
 
 # RC Box Config
 
-**Version 1.1** · EdgeTX Lua tool · made by **MisterCreators Custom MOCs** ([mistercreator.de](https://mistercreator.de))
+**Version 1.2** · EdgeTX Lua tool · made by **MisterCreators Custom MOCs** ([mistercreator.de](https://mistercreator.de))
 
 RC Box Config sets up the **RC Box Mini 2.0** right from the transmitter. Every motor port gets
 its own mode: normal, extra power for crawling, automatic stop at the end stop, or light output
@@ -32,6 +32,17 @@ For Normal, Power and End stop you can also set:
 - **Max power** – limits the port, e.g. for sensitive gearboxes
 - **Ramp up / Ramp down** – smooth start and stop for scale models (0–5 s)
 - **Neutral** – brake (the model holds on a slope) or coast
+
+### End stop: set or teach
+
+The stop current can be set in 0.01 A steps, separately for forward and reverse (hold on +/−:
+repeated taps get faster). Or let the box learn it: tap **Teach**. The box drives the port by itself,
+2x forward and 2x back. Every time the function reaches its end, tap **End stop reached**.
+The box measures the start current, the running current and the current at the end stop and
+calculates the limits and the stop time. Moving the stick of the port aborts.
+
+Small linear actuators with a slip clutch hardly draw more current at the end – the tool warns
+you if the end stop is hard to detect. Requires box firmware 0.4 or newer.
 
 <p>
   <img src="images/port.png" alt="Port settings" width="49%">
