@@ -2,7 +2,7 @@
 
 # RC Box Config
 
-**Version 1.3** · EdgeTX Lua tool · made by **MisterCreators Custom MOCs** ([mistercreator.de](https://mistercreator.de))
+**Version 1.4** · EdgeTX Lua tool · made by **MisterCreators Custom MOCs** ([mistercreator.de](https://mistercreator.de))
 
 RC Box Config sets up the **RC Box Mini 2.0** right from the transmitter. Every motor port gets
 its own mode: normal, extra power for crawling, automatic stop at the end stop, or light output
@@ -35,11 +35,19 @@ For Normal, Power and End stop you can also set:
 
 ### End stop: set or teach
 
-The stop current can be set in 0.01 A steps, separately for forward and reverse (hold on +/−:
-repeated taps get faster). Or let the box learn it: tap **Teach**. The box drives the port by itself,
+The stop current can be set in 0.01 A steps, separately for forward and reverse. Tap a value to type
+it in on a keypad (works for every number in the tool). Or let the box learn it: tap **Teach**, choose
+the speed (slower = gentler into the end stop) and tap **Start**. The box drives the port by itself,
 2x forward and 2x back. Every time the function reaches its end, tap **End stop reached**.
-The box measures the start current, the running current and the current at the end stop and
-calculates the limits and the stop time. Moving the stick of the port aborts.
+The box measures the running current and the current at the end stop and calculates the limits.
+Moving the stick of the port aborts.
+
+Two more things make it reliable at every speed:
+
+- **Start current is ignored**: the box only starts watching once the motor runs (the current fell
+  below the limit once), so a slow start doesn't count as an end stop.
+- **Blocked motor**: at slow speed the current can't reach the limit any more. The box knows the
+  motor resistance and also stops when the motor is blocked, even below the limit.
 
 Small linear actuators with a slip clutch hardly draw more current at the end – the tool warns
 you if the end stop is hard to detect. Requires box firmware 0.4 or newer.

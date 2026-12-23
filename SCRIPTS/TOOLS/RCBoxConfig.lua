@@ -17,7 +17,7 @@ local toolName = "TNS|RC Box Config|TNE"
 -- Settings of every model are saved in /SCRIPTS/RCBoxConfig/RCBoxConfig.cfg
 
 local APP_NAME = "RC Box Config"
-local VERSION  = "v1.3"
+local VERSION  = "v1.4"
 local CREDIT   = "by MisterCreators Custom MOCs"
 
 ---------------------------------------------------------------------
@@ -31,7 +31,7 @@ local DATA_CH0  = 13                        -- CH14 (0-based), data channel, sam
 local TEMP_MIX  = "RBcf"                    -- temporary REPLACE mix on CH14 while sending
 local HOLD      = 5                         -- time per symbol (10 ms)
 local GAP       = 25                        -- pause between packets (10 ms)
-local ACK_WAIT  = 200                       -- wait for the acknowledge (10 ms)
+local ACK_WAIT  = 300                       -- wait for the acknowledge (10 ms)
 
 -- protocol (same as the firmware)
 local PT_GLOBAL, PT_CONFIRM, PT_CMD = 0, 6, 7
@@ -44,7 +44,7 @@ for L = 0, 31 do LEVEL[L] = math.floor(-100 + L * 200 / 31 + 0.5) end
 local M_NORMAL, M_CRAWL, M_END, M_LIGHT = 0, 1, 2, 3
 -- mode, flags, rampUp, rampDown, minStart, maxPower, p1, p2, p3, p4
 local DEFAULT_PORT = { 0, 0, 0, 0, 0, 100, 0, 0, 0, 0 }
-local MODE_P = { [0] = { 0, 0, 0, 0 }, [1] = { 70, 0, 0, 0 }, [2] = { 80, 6, 80, 0 }, [3] = { 60, 0, 0, 0 } }   -- p1-p4 per mode
+local MODE_P = { [0] = { 0, 0, 0, 0 }, [1] = { 70, 0, 0, 0 }, [2] = { 50, 3, 50, 0 }, [3] = { 60, 0, 0, 0 } }   -- p1-p4 per mode
 local P4_LEARNED, P4_KEEP = 1, 2
 
 ---------------------------------------------------------------------
@@ -73,6 +73,10 @@ local TXT = {
     noTelTeach = "Keine Telemetrie: Taste nach jeder Endlage druecken (4x)",
     oldFw = "Box-Firmware zu alt (< 0.4) - bitte updaten",
     rUnsure = "unsicher", rWait = "misst bei Hebel neutral ...",
+    speed = "Tempo beim Einlernen", startT = "Start", speedHint = "Langsamer = sanfter in die Endlage",
+    teachHint3 = "Box faehrt selbst vor und zurueck - Endlage erreicht: Taste druecken. Knueppel = Abbruch",
+    stallHint = "Blockiert der Motor (langsame Fahrt), schaltet die Box auch unter der Schwelle ab.",
+    input = "Wert eingeben", range = "Bereich", ok = "OK",
     bright = "Helligkeit", pat = "Muster (oben)", lightHint = "Kanal unten = aus, Mitte = an, oben = Muster",
     batType = "Akkutyp", softLow = "Weiche Unterspannung", on = "An", off = "Aus",
     softHint = "Erst 50 % Leistung + LEDs blinken, dann aus",
@@ -112,6 +116,10 @@ local TXT = {
     noTelTeach = "No telemetry: tap after every end stop (4x)",
     oldFw = "Box firmware too old (< 0.4) - please update",
     rUnsure = "unsure", rWait = "measuring at stick neutral ...",
+    speed = "Teach speed", startT = "Start", speedHint = "Slower = gentler into the end stop",
+    teachHint3 = "The box drives back and forth - end stop reached: tap the button. Stick = abort",
+    stallHint = "If the motor is blocked (slow speed) the box also stops below the limit.",
+    input = "Enter value", range = "Range", ok = "OK",
     bright = "Brightness", pat = "Pattern (high)", lightHint = "Channel low = off, middle = on, high = pattern",
     batType = "Battery type", softLow = "Soft undervoltage", on = "On", off = "Off",
     softHint = "First 50 % power + LEDs blink, then off",
@@ -153,7 +161,10 @@ local tx                       -- running transmission
 local cache                    -- drawn box (display list)
 local sens = {}                -- telemetry field ids
 local sensOk = false
-local tel = { r = {}, rv = {}, blk = {}, ovl = {}, page = {} }
+local tel = { r = {}, rv = {}, blk = {}, ovl = {}, page = {}, im = {} }
+local teachSpeed = 5           -- teach-in speed x10 %
+local teachStage = "setup"     -- setup = choose the speed, run = box is teaching
+local kp                       -- number keypad (nil = closed)
 local teachSent = 0            -- confirms sent in this teach-in
 
 local function T(k) return TXT[lang][k] or k end
@@ -183,7 +194,7 @@ end
 local function band(a, b) return bit32.band(a, b) end
 local function rshift(a, n) return bit32.rshift(a, n) end
 
-local openTeach                -- defined below
+local openTeach, openTeachSetup -- defined below
 
 -- +/- acceleration: repeated taps on the same button get bigger steps
 local accKey, accT, accN = nil, 0, 0
@@ -403,6 +414,9 @@ local function readInfo()
   local pg = band(rshift(v, 12), 7)
   local d = band(v, 4095)
   tel.page[pg] = d
+  if pg == 5 then
+    tel.im[band(rshift(d, 10), 3) + 1] = band(d, 1023)
+  end
   if pg < 4 then
     local p = pg + 1
     tel.blk[p] = band(d, 2048) ~= 0
@@ -865,7 +879,58 @@ end
 local function fmtS(v) return string.format("%.1f s", v / 10) end
 
 -- one value cell: label, [-] value [+]
-local function cell(x, y, w, h, label, shown, onMinus, onPlus)
+-- number keypad: ed = { label, get, set, scale, dec, lo, hi, unit }
+local function openKeypad(ed)
+  kp = { ed = ed, s = "" }
+end
+
+local function kpApply()
+  local ed = kp.ed
+  local v = tonumber((string.gsub(kp.s, ",", ".")))
+  kp = nil
+  if not v then return end
+  local raw = math.floor(v * ed.scale + 0.5)
+  raw = math.max(ed.lo, math.min(ed.hi, raw))
+  ed.set(raw)
+end
+
+local function drawKeypad()
+  local ed = kp.ed
+  rect(0, 0, W, H, C.bg)
+  titleBar(T("input") .. ": " .. ed.label, function() kp = nil end)
+  local fmt = "%." .. ed.dec .. "f"
+  local lo, hi = ed.lo / ed.scale, ed.hi / ed.scale
+  local cur = (kp.s ~= "" and kp.s or string.format(fmt, ed.get() / ed.scale))
+  local ky = 40
+  rect(10, ky, W - 20, 40, C.bar)
+  text(W / 2, ky + 9, cur .. " " .. ed.unit, CENTER + (kp.s ~= "" and C.white or C.text) + MIDSIZE)
+  text(W / 2, ky + 44, T("range") .. " " .. string.format(fmt, lo) .. " - " .. string.format(fmt, hi) .. " " .. ed.unit,
+       CENTER + SMLSIZE + C.text)
+  local gy = ky + 62
+  local rows = 4
+  local gw = (W - 20 - 3 * 6) / 4
+  local gh = math.floor((H - gy - 8 - (rows - 1) * 6) / rows)
+  local keys = { "7", "8", "9", "<", "4", "5", "6", "C", "1", "2", "3", "", "0", ",", "", "" }
+  for i, k in ipairs(keys) do
+    local col, row = (i - 1) % 4, math.floor((i - 1) / 4)
+    local x, yy = 10 + col * (gw + 6), gy + row * (gh + 6)
+    if k ~= "" and not (k == "," and ed.dec == 0) then
+      button(x, yy, gw, gh, k, function()
+        if k == "<" then kp.s = string.sub(kp.s, 1, -2)
+        elseif k == "C" then kp.s = ""
+        elseif k == "," then if not string.find(kp.s, ",", 1, true) then kp.s = (kp.s == "" and "0" or kp.s) .. "," end
+        elseif #kp.s < 6 then kp.s = kp.s .. k end
+      end, (k == "<" or k == "C") and "off" or nil)
+    end
+  end
+  -- OK spans the two right cells of the last two rows
+  local x = 10 + 3 * (gw + 6)
+  button(x, gy + 2 * (gh + 6), gw, 2 * gh + 6, T("ok"), function() kpApply() end, "primary")
+  button(10 + 2 * (gw + 6), gy + 3 * (gh + 6), gw, gh, T("cancel"), function() kp = nil end, "danger", true)
+end
+
+local function cell(x, y, w, h, label, shown, onMinus, onPlus, ed)
+  if ed then addBtn(x, y, w, h, function() openKeypad(ed) end) end   -- tap on the value = keypad
   rect(x, y, w, h, C.bar)
   if h < 38 then                                   -- small displays: one line
     local bs = h - 6
@@ -907,6 +972,11 @@ local function drawPort()
   local function set(k, v)
     if p[k] ~= v then p[k] = v; changed(sel) end
   end
+  local function ed(k, label, scale, dec, lo, hi, unit, after)
+    return { label = label, scale = scale, dec = dec, lo = lo, hi = hi, unit = unit,
+             get = function() return p[k] end,
+             set = function(v) set(k, v); if after then after() end end }
+  end
   local function adj(k, d, lo, hi)
     return function() set(k, math.max(lo, math.min(hi, p[k] + d * accel(k * 100 + (d > 0 and 1 or 0))))) end
   end
@@ -936,18 +1006,18 @@ local function drawPort()
   local cells = {}
   local m = p[1]
   if m == M_LIGHT then
-    cells[#cells + 1] = { "num", T("bright"), p[7] .. " %", adj(7, -5, 5, 100), adj(7, 5, 5, 100) }
+    cells[#cells + 1] = { "num", T("bright"), p[7] .. " %", adj(7, -5, 5, 100), adj(7, 5, 5, 100), ed(7, T("bright"), 1, 0, 5, 100, "%") }
     cells[#cells + 1] = { "choice", T("pat"), T("pattern")[p[8]], function() set(8, (p[8] + 1) % 4) end }
   else
-    cells[#cells + 1] = { "num", T("start"), p[5] .. " %", adj(5, -5, 0, 60), adj(5, 5, 0, 60) }
-    cells[#cells + 1] = { "num", T("max"), p[6] .. " %", adj(6, -5, 10, 100), adj(6, 5, 10, 100) }
-    cells[#cells + 1] = { "num", T("rampUp"), fmtS(p[3]), adj(3, -2, 0, 50), adj(3, 2, 0, 50) }
-    cells[#cells + 1] = { "num", T("rampDown"), fmtS(p[4]), adj(4, -2, 0, 50), adj(4, 2, 0, 50) }
+    cells[#cells + 1] = { "num", T("start"), p[5] .. " %", adj(5, -5, 0, 60), adj(5, 5, 0, 60), ed(5, T("start"), 1, 0, 0, 60, "%") }
+    cells[#cells + 1] = { "num", T("max"), p[6] .. " %", adj(6, -5, 10, 100), adj(6, 5, 10, 100), ed(6, T("max"), 1, 0, 10, 100, "%") }
+    cells[#cells + 1] = { "num", T("rampUp"), fmtS(p[3]), adj(3, -2, 0, 50), adj(3, 2, 0, 50), ed(3, T("rampUp"), 10, 1, 0, 50, "s") }
+    cells[#cells + 1] = { "num", T("rampDown"), fmtS(p[4]), adj(4, -2, 0, 50), adj(4, 2, 0, 50), ed(4, T("rampDown"), 10, 1, 0, 50, "s") }
     local br = band(p[2], 1) ~= 0
     cells[#cells + 1] = { "choice", T("neutral"), br and T("brake") or T("coast"),
                           function() set(2, br and band(p[2], 0xFE) or bit32.bor(p[2], 1)) end, br and "primary" or "on" }
     if m == M_CRAWL then
-      cells[#cells + 1] = { "num", T("gain"), p[7] .. " %", adj(7, -10, 0, 100), adj(7, 10, 0, 100) }
+      cells[#cells + 1] = { "num", T("gain"), p[7] .. " %", adj(7, -10, 0, 100), adj(7, 10, 0, 100), ed(7, T("gain"), 1, 0, 0, 100, "%") }
     elseif m == M_END then
       local function setL(k, d)   -- manual change: no longer "learned"
         return function()
@@ -956,9 +1026,10 @@ local function drawPort()
         end
       end
       local lt = band(p[10], P4_LEARNED) ~= 0 and " *" or ""
-      cells[#cells + 1] = { "num", T("time"), string.format("%.2f s", p[8] * 0.05), adj(8, -1, 1, 40), adj(8, 1, 1, 40) }
-      cells[#cells + 1] = { "num", T("curFwd"), string.format("%.2f A", p[7] / 100) .. lt, setL(7, -1), setL(7, 1) }
-      cells[#cells + 1] = { "num", T("curRev"), string.format("%.2f A", p[9] / 100) .. lt, setL(9, -1), setL(9, 1) }
+      local function unlearn() p[10] = 0 end
+      cells[#cells + 1] = { "num", T("time"), string.format("%.2f s", p[8] * 0.05), adj(8, -1, 1, 40), adj(8, 1, 1, 40), ed(8, T("time"), 20, 2, 1, 40, "s") }
+      cells[#cells + 1] = { "num", T("curFwd") .. lt, string.format("%.2f A", p[7] / 100), setL(7, -1), setL(7, 1), ed(7, T("curFwd"), 100, 2, 5, 255, "A", unlearn) }
+      cells[#cells + 1] = { "num", T("curRev") .. lt, string.format("%.2f A", p[9] / 100), setL(9, -1), setL(9, 1), ed(9, T("curRev"), 100, 2, 5, 255, "A", unlearn) }
     end
   end
   for k, e in ipairs(cells) do
@@ -966,7 +1037,7 @@ local function drawPort()
     local row = math.floor((k - 1) / 2)
     local x = 10 + col * (cw + 10)
     local y = top + row * gh
-    if e[1] == "num" then cell(x, y, cw, gh - 6, e[2], e[3], e[4], e[5])
+    if e[1] == "num" then cell(x, y, cw, gh - 6, e[2], e[3], e[4], e[5], e[6])
     else choiceCell(x, y, cw, gh - 6, e[2], e[3], e[4], e[5]) end
   end
   if m == M_LIGHT then
@@ -982,7 +1053,12 @@ local function drawPort()
     local a = amps(sel)
     local l1 = fmtA(a) .. "   " .. fmtW(a, u)
     if box == 1 and telActive() then
-      if m == M_CRAWL then
+      if m == M_END then
+        l1 = T("motor") .. " " .. (tel.im[sel] and string.format("%.2f A", tel.im[sel] / 100) or "-- A")
+      elseif m == M_CRAWL then
+        l1 = fmtA(a)
+      end
+      if m == M_CRAWL or m == M_END then
         local r = tel.r[sel]
         local rs = T("noMotor")
         if r == 511 then
@@ -991,6 +1067,7 @@ local function drawPort()
           rs = string.format("%.1f Ohm", r / 10) .. (tel.rv[sel] and "" or " (" .. T("rUnsure") .. ")")
         end
         l1 = l1 .. "   " .. T("rOhm") .. " " .. rs
+        if r == 511 then l1 = T("rOhm") .. " " .. rs end
       end
       if tel.blk[sel] then l1 = l1 .. "   " .. T("blocked") .. "!" end
       if tel.ovl[sel] then l1 = l1 .. "   " .. T("overload") .. "!" end
@@ -999,7 +1076,7 @@ local function drawPort()
     text(10, by + 30, dirty[box][sel] and T("unsent") or T("synced"), SMLSIZE + (dirty[box][sel] and C.accent or C.text))
     button(W - 134, by + 7, 126, 40, T("send"), function() txStart({ portPacket(sel) }) end, "primary")
     if m == M_END then
-      button(W - 134 - 118, by + 7, 110, 40, T("teach"), function() openTeach() end, nil, true)
+      button(W - 134 - 118, by + 7, 110, 40, T("teach"), function() openTeachSetup() end, nil, true)
     end
   end
   drawToast(by - 30)
@@ -1012,14 +1089,43 @@ openTeach = function()
   if tx then return end
   local list = {}
   if dirty[box][sel] then list[#list + 1] = portPacket(sel) end   -- mode + max power first
-  list[#list + 1] = packet(PT_CMD, { CMD_TEACH, sel - 1 })
+  list[#list + 1] = packet(PT_CMD, { CMD_TEACH, (sel - 1) + teachSpeed * 4 })
   tel.page[4] = nil
   teachSent = 0
+  teachStage = "run"
   screen = "teach"
   txStart(list, true)
 end
 
+openTeachSetup = function()
+  if tx then return end
+  teachStage = "setup"
+  screen = "teach"
+end
+
+local function drawTeachSetup()
+  lcd.clear(C.bg)
+  titleBar(T("teachT") .. "  ·  " .. T("portT") .. " " .. sel, function() screen = "port" end)
+  local y = 46
+  local hint = T("teachHint3")
+  local cut = string.find(hint, " ", math.floor(#hint / 2), true) or #hint
+  text(10, y, string.sub(hint, 1, cut), SMLSIZE + C.text)
+  text(10, y + 16, string.sub(hint, cut + 1), SMLSIZE + C.text)
+  y = y + 42
+  local ch = H < 300 and 44 or 56
+  cell(10, y, W - 20, ch, T("speed"), (teachSpeed * 10) .. " %",
+       function() teachSpeed = math.max(2, teachSpeed - 1) end,
+       function() teachSpeed = math.min(10, teachSpeed + 1) end)
+  text(10, y + ch + 6, T("speedHint"), SMLSIZE + C.text)
+  text(10, y + ch + 22, T("stallHint"), SMLSIZE + C.text)
+  local by = H - 54
+  rect(0, by, W, 54, C.bar)
+  button(W - 134, by + 7, 126, 40, T("startT"), function() openTeach() end, "primary")
+  button(8, by + 7, 126, 40, T("cancel"), function() screen = "port" end, nil, true)
+end
+
 local function drawTeach()
+  if teachStage == "setup" then return drawTeachSetup() end
   lcd.clear(C.bg)
   local p = cfgs[box].ports[sel]
   local st, port, run, res = teachInfo()
@@ -1050,7 +1156,7 @@ local function drawTeach()
       local r = math.min(run, 3)
       text(W - 10, y, T("run") .. " " .. (r + 1) .. "/4  " .. ((r % 2 == 0) and T("fwd") or T("rev")),
            RIGHT + C.text)
-      local i = tel.page[5]
+      local i = tel.im[sel]
       text(10, y + 24, T("motor") .. ": " .. (i and string.format("%.2f A", i / 100) or "-- A"), C.white)
     end
     if st == 4 then
@@ -1096,7 +1202,7 @@ local function drawTeach()
       end, "danger")
     else
       button(W - 134, by + 7, 126, 40, "OK", function() screen = "port" end, "primary")
-      button(W - 134 - 140, by + 7, 132, 40, T("teach"), function() openTeach() end, nil, true)
+      button(W - 134 - 140, by + 7, 132, 40, T("teach"), function() openTeachSetup() end, nil, true)
     end
   end
   drawToast(by - 30)
@@ -1208,6 +1314,10 @@ end
 local lastFind = 0
 
 local function run(event, touchState)
+  if event == EVT_VIRTUAL_EXIT and kp then
+    kp = nil
+    event = 0
+  end
   if event == EVT_VIRTUAL_EXIT then
     if screen == "teach" then
       if not tx then screen = "port" end
@@ -1251,6 +1361,8 @@ local function run(event, touchState)
     titleBar(APP_NAME .. " " .. VERSION)
     text(W / 2, H / 2 - 20, "Layout rcboxmini.lua missing:", CENTER + C.white)
     text(W / 2, H / 2 + 4, DIR, CENTER + SMLSIZE + C.text)
+  elseif kp then
+    drawKeypad()
   elseif screen == "port" then
     drawPort()
   elseif screen == "global" then
