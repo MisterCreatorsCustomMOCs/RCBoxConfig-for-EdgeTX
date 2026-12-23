@@ -1,15 +1,15 @@
 {
  "id": "rcboxconfig",
  "name": "RC Box Config",
- "version": "1.4",
+ "version": "1.5",
  "detect": "/SCRIPTS/TOOLS/RCBoxConfig.lua",
  "description": "Port modes for the RC Box Mini 2.0: power, end stop, lights, ramps - set from the radio",
  "files": [
   {
    "src": "SCRIPTS/TOOLS/RCBoxConfig.lua",
    "dst": "/SCRIPTS/TOOLS/RCBoxConfig.lua",
-   "size": 51877,
-   "sha256": "cc8be1397f96091e6774de7d3ee7ef255a11f081edd3af61f6b3bf94220b17bf"
+   "size": 54972,
+   "sha256": "819ac4d68478cb71ff39d27bf38e6f5060b24975103957607688959a192c1a34"
   },
   {
    "src": "SCRIPTS/RCBoxConfig/rcboxmini.lua",

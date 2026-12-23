@@ -17,7 +17,7 @@ local toolName = "TNS|RC Box Config|TNE"
 -- Settings of every model are saved in /SCRIPTS/RCBoxConfig/RCBoxConfig.cfg
 
 local APP_NAME = "RC Box Config"
-local VERSION  = "v1.4"
+local VERSION  = "v1.5"
 local CREDIT   = "by MisterCreators Custom MOCs"
 
 ---------------------------------------------------------------------
@@ -45,7 +45,9 @@ local M_NORMAL, M_CRAWL, M_END, M_LIGHT = 0, 1, 2, 3
 -- mode, flags, rampUp, rampDown, minStart, maxPower, p1, p2, p3, p4
 local DEFAULT_PORT = { 0, 0, 0, 0, 0, 100, 0, 0, 0, 0 }
 local MODE_P = { [0] = { 0, 0, 0, 0 }, [1] = { 70, 0, 0, 0 }, [2] = { 50, 3, 50, 0 }, [3] = { 60, 0, 0, 0 } }   -- p1-p4 per mode
-local P4_LEARNED, P4_KEEP = 1, 2
+local P4_LEARNED, P4_KEEP, P4_COAST = 1, 2, 16
+local DET_CUR, DET_STALL, DET_LOAD = 0, 1, 2
+
 
 ---------------------------------------------------------------------
 -- Texts
@@ -77,6 +79,11 @@ local TXT = {
     teachHint3 = "Box faehrt selbst vor und zurueck - Endlage erreicht: Taste druecken. Knueppel = Abbruch",
     stallHint = "Blockiert der Motor (langsame Fahrt), schaltet die Box auch unter der Schwelle ab.",
     input = "Wert eingeben", range = "Bereich", ok = "OK",
+    det = "Erkennung", detN = { [0] = "Strom", "Strom+Block.", "Last" },
+    pwm = "PWM", pwmBrake = "Bremse", pwmCoast = "Freilauf",
+    loadFwd = "Last vor", loadRev = "Last zurueck", load = "Last",
+    lastStop = "Letzter Stopp", bkN = { "Strom", "blockiert", "Last" },
+    loadCoast = "Last-Erkennung braucht PWM Bremse",
     bright = "Helligkeit", pat = "Muster (oben)", lightHint = "Kanal unten = aus, Mitte = an, oben = Muster",
     batType = "Akkutyp", softLow = "Weiche Unterspannung", on = "An", off = "Aus",
     softHint = "Erst 50 % Leistung + LEDs blinken, dann aus",
@@ -120,6 +127,11 @@ local TXT = {
     teachHint3 = "The box drives back and forth - end stop reached: tap the button. Stick = abort",
     stallHint = "If the motor is blocked (slow speed) the box also stops below the limit.",
     input = "Enter value", range = "Range", ok = "OK",
+    det = "Detection", detN = { [0] = "Current", "Curr.+blocked", "Load" },
+    pwm = "PWM", pwmBrake = "Brake", pwmCoast = "Coast",
+    loadFwd = "Load fwd", loadRev = "Load rev", load = "Load",
+    lastStop = "Last stop", bkN = { "current", "blocked", "load" },
+    loadCoast = "Load detection needs PWM brake",
     bright = "Brightness", pat = "Pattern (high)", lightHint = "Channel low = off, middle = on, high = pattern",
     batType = "Battery type", softLow = "Soft undervoltage", on = "On", off = "Off",
     softHint = "First 50 % power + LEDs blink, then off",
@@ -161,7 +173,7 @@ local tx                       -- running transmission
 local cache                    -- drawn box (display list)
 local sens = {}                -- telemetry field ids
 local sensOk = false
-local tel = { r = {}, rv = {}, blk = {}, ovl = {}, page = {}, im = {} }
+local tel = { r = {}, rv = {}, blk = {}, ovl = {}, page = {}, im = {}, bk = {} }
 local teachSpeed = 5           -- teach-in speed x10 %
 local teachStage = "setup"     -- setup = choose the speed, run = box is teaching
 local kp                       -- number keypad (nil = closed)
@@ -193,6 +205,9 @@ end
 
 local function band(a, b) return bit32.band(a, b) end
 local function rshift(a, n) return bit32.rshift(a, n) end
+local function detOf(p) return band(rshift(p[10], 2), 3) end
+local function setDet(p, d) p[10] = bit32.bor(band(p[10], 0xF3), d * 4) end
+local function unlearnP(p) p[10] = band(p[10], 0xFC) end
 
 local openTeach, openTeachSetup -- defined below
 
@@ -415,7 +430,12 @@ local function readInfo()
   local d = band(v, 4095)
   tel.page[pg] = d
   if pg == 5 then
-    tel.im[band(rshift(d, 10), 3) + 1] = band(d, 1023)
+    local p = band(rshift(d, 10), 3) + 1
+    if band(d, 512) == 0 then
+      tel.im[p] = band(d, 511)                      -- live: current x0.01 A, or load % ("Last" ports)
+    else
+      tel.bk[p] = { band(rshift(d, 7), 3), band(d, 127) }   -- last stop: reason, value
+    end
   end
   if pg < 4 then
     local p = pg + 1
@@ -1000,8 +1020,6 @@ local function drawPort()
   -- parameter grid (2 columns)
   local top = my + mh + 8
   local by = H - 54
-  local rows = 4
-  local gh = math.floor((by - top - 4) / rows)
   local cw = (W - 30) / 2
   local cells = {}
   local m = p[1]
@@ -1019,19 +1037,40 @@ local function drawPort()
     if m == M_CRAWL then
       cells[#cells + 1] = { "num", T("gain"), p[7] .. " %", adj(7, -10, 0, 100), adj(7, 10, 0, 100), ed(7, T("gain"), 1, 0, 0, 100, "%") }
     elseif m == M_END then
+      local det = detOf(p)
+      local isLoad = (det == DET_LOAD)
+      local hi = isLoad and 100 or 255
       local function setL(k, d)   -- manual change: no longer "learned"
         return function()
-          set(k, math.max(5, math.min(255, p[k] + d * accel(k * 100 + (d > 0 and 1 or 0)))))
-          p[10] = 0
+          set(k, math.max(5, math.min(hi, p[k] + d * accel(k * 100 + (d > 0 and 1 or 0)))))
+          unlearnP(p)
         end
       end
       local lt = band(p[10], P4_LEARNED) ~= 0 and " *" or ""
-      local function unlearn() p[10] = 0 end
+      local function unlearn() unlearnP(p) end
+      local function fmtL(v) return isLoad and (v .. " %") or string.format("%.2f A", v / 100) end
       cells[#cells + 1] = { "num", T("time"), string.format("%.2f s", p[8] * 0.05), adj(8, -1, 1, 40), adj(8, 1, 1, 40), ed(8, T("time"), 20, 2, 1, 40, "s") }
-      cells[#cells + 1] = { "num", T("curFwd") .. lt, string.format("%.2f A", p[7] / 100), setL(7, -1), setL(7, 1), ed(7, T("curFwd"), 100, 2, 5, 255, "A", unlearn) }
-      cells[#cells + 1] = { "num", T("curRev") .. lt, string.format("%.2f A", p[9] / 100), setL(9, -1), setL(9, 1), ed(9, T("curRev"), 100, 2, 5, 255, "A", unlearn) }
+      cells[#cells + 1] = { "num", (isLoad and T("loadFwd") or T("curFwd")) .. lt, fmtL(p[7]), setL(7, -1), setL(7, 1),
+                            isLoad and ed(7, T("loadFwd"), 1, 0, 5, 100, "%", unlearn) or ed(7, T("curFwd"), 100, 2, 5, 255, "A", unlearn) }
+      cells[#cells + 1] = { "num", (isLoad and T("loadRev") or T("curRev")) .. lt, fmtL(p[9]), setL(9, -1), setL(9, 1),
+                            isLoad and ed(9, T("loadRev"), 1, 0, 5, 100, "%", unlearn) or ed(9, T("curRev"), 100, 2, 5, 255, "A", unlearn) }
+      cells[#cells + 1] = { "choice", T("det"), T("detN")[det], function()
+        local nd = (det + 1) % 3
+        setDet(p, nd)
+        unlearnP(p)
+        if nd == DET_LOAD then p[7], p[9] = 75, 75
+        elseif det == DET_LOAD then p[7], p[9] = 50, 50 end
+        changed(sel)
+      end, det == DET_CUR and "on" or "primary" }
+      local coast = band(p[10], P4_COAST) ~= 0
+      cells[#cells + 1] = { "choice", T("pwm"), coast and T("pwmCoast") or T("pwmBrake"), function()
+        p[10] = coast and band(p[10], 0xEF) or bit32.bor(p[10], P4_COAST)
+        changed(sel)
+      end, coast and "on" or "primary" }
     end
   end
+  local rows = math.max(4, math.ceil(#cells / 2))
+  local gh = math.floor((by - top - 4) / rows)
   for k, e in ipairs(cells) do
     local col = (k - 1) % 2
     local row = math.floor((k - 1) / 2)
@@ -1054,7 +1093,12 @@ local function drawPort()
     local l1 = fmtA(a) .. "   " .. fmtW(a, u)
     if box == 1 and telActive() then
       if m == M_END then
-        l1 = T("motor") .. " " .. (tel.im[sel] and string.format("%.2f A", tel.im[sel] / 100) or "-- A")
+        local v = tel.im[sel]
+        if detOf(p) == DET_LOAD then
+          l1 = T("load") .. " " .. ((v and v ~= 511) and (v .. " %") or "-- %")
+        else
+          l1 = T("motor") .. " " .. (v and string.format("%.2f A", v / 100) or "-- A")
+        end
       elseif m == M_CRAWL then
         l1 = fmtA(a)
       end
@@ -1073,7 +1117,16 @@ local function drawPort()
       if tel.ovl[sel] then l1 = l1 .. "   " .. T("overload") .. "!" end
     end
     text(10, by + 6, l1, C.white)
-    text(10, by + 30, dirty[box][sel] and T("unsent") or T("synced"), SMLSIZE + (dirty[box][sel] and C.accent or C.text))
+    local l2, c2 = dirty[box][sel] and T("unsent") or T("synced"), dirty[box][sel] and C.accent or C.text
+    if m == M_END and not dirty[box][sel] then
+      local bk = tel.bk[sel]
+      if bk and bk[1] > 0 then
+        local v = (bk[1] == 1) and string.format("%.2f A", bk[2] * 0.02) or (bk[2] .. " %")
+        l2, c2 = T("lastStop") .. ": " .. T("bkN")[bk[1]] .. " " .. v, C.live
+      end
+      if detOf(p) == DET_LOAD and band(p[10], P4_COAST) ~= 0 then l2, c2 = T("loadCoast"), C.warn end
+    end
+    text(10, by + 30, l2, SMLSIZE + c2)
     button(W - 134, by + 7, 126, 40, T("send"), function() txStart({ portPacket(sel) }) end, "primary")
     if m == M_END then
       button(W - 134 - 118, by + 7, 110, 40, T("teach"), function() openTeachSetup() end, nil, true)
@@ -1157,19 +1210,27 @@ local function drawTeach()
       text(W - 10, y, T("run") .. " " .. (r + 1) .. "/4  " .. ((r % 2 == 0) and T("fwd") or T("rev")),
            RIGHT + C.text)
       local i = tel.im[sel]
-      text(10, y + 24, T("motor") .. ": " .. (i and string.format("%.2f A", i / 100) or "-- A"), C.white)
+      if detOf(p) == DET_LOAD then
+        text(10, y + 24, T("load") .. ": " .. ((i and i ~= 511) and (i .. " %") or "-- %"), C.white)
+      else
+        text(10, y + 24, T("motor") .. ": " .. (i and string.format("%.2f A", i / 100) or "-- A"), C.white)
+      end
     end
     if st == 4 then
       local a, b = tel.page[6], tel.page[7]
       if a and b then
         local fw, rv = band(a, 255), band(b, 255)
         local tt = band(rshift(a, 8), 15) + band(rshift(b, 8), 15) * 16
-        if p[10] ~= P4_LEARNED or p[7] ~= fw or p[9] ~= rv or p[8] ~= tt then
-          p[7], p[9], p[8], p[10] = fw, rv, tt, P4_LEARNED
+        if band(p[10], P4_LEARNED) == 0 or p[7] ~= fw or p[9] ~= rv or p[8] ~= tt then
+          p[7], p[9], p[8] = fw, rv, tt
+          p[10] = bit32.bor(band(p[10], 0xFC), P4_LEARNED)
           saveCfg()
         end
-        text(10, y + 24, string.format("%s %.2f A   %s %.2f A   %.2f s", T("fwd"), fw / 100, T("rev"), rv / 100, tt * 0.05),
-             C.white)
+        if detOf(p) == DET_LOAD then
+          text(10, y + 24, string.format("%s %d %%   %s %d %%", T("fwd"), fw, T("rev"), rv), C.white)
+        else
+          text(10, y + 24, string.format("%s %.2f A   %s %.2f A", T("fwd"), fw / 100, T("rev"), rv / 100), C.white)
+        end
       end
       local u = {}
       if band(res, 1) ~= 0 then u[#u + 1] = T("fwd") end
@@ -1191,7 +1252,7 @@ local function drawTeach()
       button(8, by + 7, W - 8 - 150, 40, T("reached"), function()
         teachSent = teachSent + 1
         if not live and teachSent >= 4 then             -- without telemetry the box keeps the learned values
-          p[10] = bit32.bor(P4_LEARNED, P4_KEEP)
+          p[10] = bit32.bor(p[10], P4_LEARNED + P4_KEEP)
           saveCfg()
         end
         txStart({ packet(PT_CONFIRM, {}) }, true)

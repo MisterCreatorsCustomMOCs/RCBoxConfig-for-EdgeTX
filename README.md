@@ -2,7 +2,7 @@
 
 # RC Box Config
 
-**Version 1.4** · EdgeTX Lua tool · made by **MisterCreators Custom MOCs** ([mistercreator.de](https://mistercreator.de))
+**Version 1.5** · EdgeTX Lua tool · made by **MisterCreators Custom MOCs** ([mistercreator.de](https://mistercreator.de))
 
 RC Box Config sets up the **RC Box Mini 2.0** right from the transmitter. Every motor port gets
 its own mode: normal, extra power for crawling, automatic stop at the end stop, or light output
@@ -42,12 +42,20 @@ the speed (slower = gentler into the end stop) and tap **Start**. The box drives
 The box measures the running current and the current at the end stop and calculates the limits.
 Moving the stick of the port aborts.
 
-Two more things make it reliable at every speed:
+The **start current is ignored**: the box only starts watching once the motor runs (at least
+0.1 s after the start and the value below the limit for 60 ms), so a slow start doesn't count as an
+end stop.
 
-- **Start current is ignored**: the box only starts watching once the motor runs (the current fell
-  below the limit once), so a slow start doesn't count as an end stop.
-- **Blocked motor**: at slow speed the current can't reach the limit any more. The box knows the
-  motor resistance and also stops when the motor is blocked, even below the limit.
+**Detection** (selectable per port):
+
+| Detection | How it works |
+|-----------|--------------|
+| **Current** (default) | Stops when the motor current is above the limit |
+| **Current + blocked** | Also stops when the motor is blocked at slow speed, where the current can't reach the limit any more (the box knows the motor resistance) |
+| **Load** | Experimental: limit in % of the load (0 % = free running, 100 % = blocked) |
+
+**PWM**: *Brake* (the current doesn't depend on the speed, needed for *Load*) or *Coast*.
+After every stop the tool shows why the box stopped and the value, e.g. *Last stop: current 0.52 A*.
 
 Small linear actuators with a slip clutch hardly draw more current at the end – the tool warns
 you if the end stop is hard to detect. Requires box firmware 0.4 or newer.
