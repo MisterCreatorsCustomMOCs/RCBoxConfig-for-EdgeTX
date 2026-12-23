@@ -17,7 +17,7 @@ local toolName = "TNS|RC Box Config|TNE"
 -- Settings of every model are saved in /SCRIPTS/RCBoxConfig/RCBoxConfig.cfg
 
 local APP_NAME = "RC Box Config"
-local VERSION  = "v1.5"
+local VERSION  = "v1.6"
 local CREDIT   = "by MisterCreators Custom MOCs"
 
 ---------------------------------------------------------------------
@@ -84,6 +84,7 @@ local TXT = {
     loadFwd = "Last vor", loadRev = "Last zurueck", load = "Last",
     lastStop = "Letzter Stopp", bkN = { "Strom", "blockiert", "Last" },
     loadCoast = "Last-Erkennung braucht PWM Bremse",
+    coastWarn = "Freilauf: Strom ungenau - Fehlausloesung moeglich",
     bright = "Helligkeit", pat = "Muster (oben)", lightHint = "Kanal unten = aus, Mitte = an, oben = Muster",
     batType = "Akkutyp", softLow = "Weiche Unterspannung", on = "An", off = "Aus",
     softHint = "Erst 50 % Leistung + LEDs blinken, dann aus",
@@ -132,6 +133,7 @@ local TXT = {
     loadFwd = "Load fwd", loadRev = "Load rev", load = "Load",
     lastStop = "Last stop", bkN = { "current", "blocked", "load" },
     loadCoast = "Load detection needs PWM brake",
+    coastWarn = "Coast: current inexact - false stops possible",
     bright = "Brightness", pat = "Pattern (high)", lightHint = "Channel low = off, middle = on, high = pattern",
     batType = "Battery type", softLow = "Soft undervoltage", on = "On", off = "Off",
     softHint = "First 50 % power + LEDs blink, then off",
@@ -1124,7 +1126,9 @@ local function drawPort()
         local v = (bk[1] == 1) and string.format("%.2f A", bk[2] * 0.02) or (bk[2] .. " %")
         l2, c2 = T("lastStop") .. ": " .. T("bkN")[bk[1]] .. " " .. v, C.live
       end
-      if detOf(p) == DET_LOAD and band(p[10], P4_COAST) ~= 0 then l2, c2 = T("loadCoast"), C.warn end
+      if band(p[10], P4_COAST) ~= 0 then
+        l2, c2 = (detOf(p) == DET_LOAD) and T("loadCoast") or T("coastWarn"), C.warn
+      end
     end
     text(10, by + 30, l2, SMLSIZE + c2)
     button(W - 134, by + 7, 126, 40, T("send"), function() txStart({ portPacket(sel) }) end, "primary")

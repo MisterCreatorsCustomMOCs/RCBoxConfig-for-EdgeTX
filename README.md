@@ -2,7 +2,7 @@
 
 # RC Box Config
 
-**Version 1.5** · EdgeTX Lua tool · made by **MisterCreators Custom MOCs** ([mistercreator.de](https://mistercreator.de))
+**Version 1.6** · EdgeTX Lua tool · made by **MisterCreators Custom MOCs** ([mistercreator.de](https://mistercreator.de))
 
 RC Box Config sets up the **RC Box Mini 2.0** right from the transmitter. Every motor port gets
 its own mode: normal, extra power for crawling, automatic stop at the end stop, or light output
@@ -54,7 +54,7 @@ end stop.
 | **Current + blocked** | Also stops when the motor is blocked at slow speed, where the current can't reach the limit any more (the box knows the motor resistance) |
 | **Load** | Experimental: limit in % of the load (0 % = free running, 100 % = blocked) |
 
-**PWM**: *Brake* (the current doesn't depend on the speed, needed for *Load*) or *Coast*.
+**PWM**: *Brake* (recommended: the box can calculate the motor current exactly, needed for *Load*) or *Coast* (like firmware 0.3; the motor current can't be measured exactly, false stops are possible).
 After every stop the tool shows why the box stopped and the value, e.g. *Last stop: current 0.52 A*.
 
 Small linear actuators with a slip clutch hardly draw more current at the end – the tool warns
