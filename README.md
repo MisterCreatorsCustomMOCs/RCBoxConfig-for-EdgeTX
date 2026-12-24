@@ -2,7 +2,7 @@
 
 # RC Box Config
 
-**Version 1.6** · EdgeTX Lua tool · made by **MisterCreators Custom MOCs** ([mistercreator.de](https://mistercreator.de))
+**Version 1.7** · EdgeTX Lua tool · made by **MisterCreators Custom MOCs** ([mistercreator.de](https://mistercreator.de))
 
 RC Box Config sets up the **RC Box Mini 2.0** right from the transmitter. Every motor port gets
 its own mode: normal, extra power for crawling, automatic stop at the end stop, or light output
@@ -65,6 +65,22 @@ you if the end stop is hard to detect. Requires box firmware 0.4 or newer.
   <img src="images/light.png" alt="Light mode" width="49%">
 </p>
 
+## Widget "RC Box"
+
+Shows the box on the main view: battery voltage, total power, mode and current of every
+motor port, end stop / overload, battery warning and failsafe. Display only.
+
+![Widget](images/widget.png)
+
+| Zone | Shows |
+|------|-------|
+| Full screen / 1 zone | Box with mode + current at every PF port, list with bars |
+| Half / quarter | List P1–P4 with mode, current and bar |
+| Top bar / small | Voltage, power and 4 bars in the mode colours |
+
+Options: **MaxA** (current for a full bar, 0.1 A steps), **Watt** (power instead of current),
+**View** (0 automatic, 1 always list, 2 always small).
+
 ## General settings
 
 - **Battery type**: LiPo 2S/3S, Li-Ion 2S/3S or 6x AA
@@ -115,9 +131,11 @@ By hand, copy to the SD card:
 ```
 /SCRIPTS/TOOLS/RCBoxConfig.lua
 /SCRIPTS/RCBoxConfig/rcboxmini.lua
+/WIDGETS/RCBox/main.lua
 ```
 
-Start it under **SYS > Tools > RC Box Config**.
+Start the tool under **SYS > Tools > RC Box Config**. Add the widget **RC Box** to a screen
+(long press on the main view > Screens > Setup widgets).
 
 Made for color touch radios (480×320 like the Flysky Paladin PL18, also 480×272 like the TX16S).
 
