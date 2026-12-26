@@ -1,4 +1,4 @@
--- RC Box widget v1.1 for EdgeTX
+-- RC Box widget v1.2 for EdgeTX
 -- by MisterCreators Custom MOCs (mistercreator.de)
 --
 -- Shows the RC Box Mini 2.0 (firmware 0.4+, telemetry AFHDS3) on the main view:
@@ -15,7 +15,7 @@
 --
 -- Options:
 --   MaxA   current for a full bar in 0.1 A (20 = 2.0 A)
---   Watt   show the power of the ports instead of the current
+--   Watt   show the power instead of the current (ports, servo header, external, total)
 --   View   0 = automatic, 1 = always list, 2 = always small
 --
 -- Needs the box layout /SCRIPTS/RCBoxConfig/rcboxmini.lua (comes with RC Box Config) for the
@@ -330,22 +330,28 @@ local function portValue(w, i)
   return string.format("%.2fA", a)
 end
 
-local function totalW(w)
+local function useW(w) return w.options.Watt == 1 end
+
+-- total of all 7 currents: in W (option Watt) or A, like the ports
+local function totalText(w)
   local d = w.d
-  if not d.volt then return nil end
+  local unit = useW(w) and "W" or "A"
+  if not d.live then return "--" .. unit end
   local t, any = 0, false
   for i = 1, 7 do if d.amp[i] then t = t + d.amp[i]; any = true end end
-  return any and t * d.volt or nil
+  if not any then return "--" .. unit end
+  if useW(w) then
+    if not d.volt then return "--W" end
+    return string.format("%.1fW", t * d.volt)
+  end
+  return string.format("%.2fA", t)
 end
 
--- power of a rail (5 Ext, 7 Hdr) in W, nil without telemetry
-local function railW(w, i)
-  local d = w.d
-  if not (d.live and d.volt and d.amp[i]) then return nil end
-  return d.amp[i] * d.volt
+-- servo header (7) / external output (5): same unit as the ports
+local function railText(w, i)
+  if not w.d.live or not w.d.amp[i] then return useW(w) and "--W" or "--A" end
+  return portValue(w, i)
 end
-
-local function fmtW(v) return v and string.format("%.1fW", v) or "--W" end
 
 local function flagText(w, i)
   if w.d.blk[i] then return txt(w, "blocked"), C.danger end
@@ -372,15 +378,13 @@ end
 local function drawHeader(w, x, y, wd, big, st, sc)
   local d = w.d
   local u = (d.live and d.volt) and string.format("%.2fV", d.volt) or "--.--V"
-  local tw = d.live and totalW(w)
   local col = d.low and C.warn or C.white
   lcd.drawText(x, y, u, (big and MIDSIZE or 0) + col)
   if st then                                       -- small zones: status instead of the total
     lcd.drawText(x + wd, y + (big and 6 or 2), st, RIGHT + SMLSIZE + sc)
     return
   end
-  lcd.drawText(x + wd, y + (big and 6 or 2), txt(w, "total") .. " " .. (tw and string.format("%.1fW", tw) or "--W"),
-               RIGHT + SMLSIZE + C.text)
+  lcd.drawText(x + wd, y + (big and 6 or 2), txt(w, "total") .. " " .. totalText(w), RIGHT + SMLSIZE + C.text)
 end
 
 -- one port row: colour tag, name + mode, value, bar
@@ -410,10 +414,9 @@ local function drawSmall(w)
   local d = w.d
   local fg = COLOR_THEME_PRIMARY2 or C.white
   local u = (d.live and d.volt) and string.format("%.1fV", d.volt) or "--V"
-  local tw = d.live and totalW(w)
   local s = statusLine(w)
   lcd.drawText(z.x + 2, z.y + 1, u, SMLSIZE + ((d.low or d.fs) and C.warn or fg))
-  lcd.drawText(z.x + z.w - 2, z.y + 1, s and "!" or (tw and string.format("%.1fW", tw) or ""), RIGHT + SMLSIZE + (s and C.warn or fg))
+  lcd.drawText(z.x + z.w - 2, z.y + 1, s and "!" or totalText(w), RIGHT + SMLSIZE + (s and C.warn or fg))
   -- 4 port bars + header (H) + external (E), the rail bars are scaled to MaxA as well
   local by = z.y + 17
   local bh = math.max(4, z.h - 19)
@@ -456,10 +459,10 @@ local function drawList(w, x, y, wd, h)
   local half = F((wd - 8) / 2)
   lcd.drawFilledRectangle(x + 4, ry, 4, 15, C.hdr)
   lcd.drawText(x + 11, ry, txt(w, "hdr"), SMLSIZE + C.text)
-  lcd.drawText(x + 4 + half - 4, ry, fmtW(railW(w, 7)), RIGHT + SMLSIZE + C.white)
+  lcd.drawText(x + 4 + half - 4, ry, railText(w, 7), RIGHT + SMLSIZE + C.white)
   lcd.drawFilledRectangle(x + 4 + half + 2, ry, 4, 15, C.ext)
   lcd.drawText(x + 4 + half + 9, ry, txt(w, "ext"), SMLSIZE + C.text)
-  lcd.drawText(x + wd - 8, ry, fmtW(railW(w, 5)), RIGHT + SMLSIZE + C.white)
+  lcd.drawText(x + wd - 8, ry, railText(w, 5), RIGHT + SMLSIZE + C.white)
   if s then lcd.drawText(x + wd / 2, y + h - 16, s, CENTER + SMLSIZE + sc) end
 end
 
@@ -484,7 +487,7 @@ local function drawLarge(w)
       lcd.drawText(hp.x, hp.y - 15, s, CENTER + SMLSIZE + C.black)
       if d.live then
         lcd.drawFilledRectangle(hp.x - 24, hp.y + 1, 48, 14, C.black)
-        lcd.drawText(hp.x, hp.y + 1, fmtW(railW(w, 7)), CENTER + SMLSIZE + C.white)
+        lcd.drawText(hp.x, hp.y + 1, railText(w, 7), CENTER + SMLSIZE + C.white)
       end
     end
     local pulse = math.floor(getTime() / 25) % 2 == 0

@@ -1,7 +1,7 @@
 {
  "id": "rcboxconfig",
  "name": "RC Box Config",
- "version": "1.8",
+ "version": "1.9",
  "detect": "/SCRIPTS/TOOLS/RCBoxConfig.lua",
  "description": "RC Box Mini 2.0: port modes, end stop, lights, ramps from the radio + live widget",
  "files": [

@@ -2,7 +2,7 @@
 
 # RC Box Config
 
-**Version 1.8** · EdgeTX Lua tool · made by **MisterCreators Custom MOCs** ([mistercreator.de](https://mistercreator.de))
+**Version 1.9** · EdgeTX Lua tool · made by **MisterCreators Custom MOCs** ([mistercreator.de](https://mistercreator.de))
 
 RC Box Config sets up the **RC Box Mini 2.0** right from the transmitter. Every motor port gets
 its own mode: normal, extra power for crawling, automatic stop at the end stop, or light output
@@ -79,7 +79,8 @@ battery warning and failsafe. Display only.
 | Half / quarter | List P1–P4 with mode, current and bar + header / external power |
 | Top bar / small | Voltage, power, 4 bars in the mode colours + header (green) and external (purple) |
 
-Options: **MaxA** (current for a full bar, 0.1 A steps), **Watt** (power instead of current),
+Options: **MaxA** (current for a full bar, 0.1 A steps), **Watt** (power instead of current –
+for the ports, servo header, external output and the total),
 **View** (0 automatic, 1 always list, 2 always small).
 
 ## General settings
