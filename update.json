@@ -1,7 +1,7 @@
 {
  "id": "rcboxconfig",
  "name": "RC Box Config",
- "version": "1.7",
+ "version": "1.8",
  "detect": "/SCRIPTS/TOOLS/RCBoxConfig.lua",
  "description": "RC Box Mini 2.0: port modes, end stop, lights, ramps from the radio + live widget",
  "files": [
@@ -20,8 +20,8 @@
   {
    "src": "WIDGETS/RCBox/main.lua",
    "dst": "/WIDGETS/RCBox/main.lua",
-   "size": 16472,
-   "sha256": "a4306fa5aedc0155b7482ff7d37e9cc4ffea5752a7cc7e95c09957aabe6ca728"
+   "size": 19551,
+   "sha256": "23f2193b42378b21c94e6deec78708e582ca9a5ae254c2aeea2d25102a1429cf"
   }
  ]
 }

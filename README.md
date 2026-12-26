@@ -2,7 +2,7 @@
 
 # RC Box Config
 
-**Version 1.7** · EdgeTX Lua tool · made by **MisterCreators Custom MOCs** ([mistercreator.de](https://mistercreator.de))
+**Version 1.8** · EdgeTX Lua tool · made by **MisterCreators Custom MOCs** ([mistercreator.de](https://mistercreator.de))
 
 RC Box Config sets up the **RC Box Mini 2.0** right from the transmitter. Every motor port gets
 its own mode: normal, extra power for crawling, automatic stop at the end stop, or light output
@@ -68,15 +68,16 @@ you if the end stop is hard to detect. Requires box firmware 0.4 or newer.
 ## Widget "RC Box"
 
 Shows the box on the main view: battery voltage, total power, mode and current of every
-motor port, end stop / overload, battery warning and failsafe. Display only.
+motor port, power of the servo header and of the external output, end stop / overload,
+battery warning and failsafe. Display only.
 
 ![Widget](images/widget.png)
 
 | Zone | Shows |
 |------|-------|
-| Full screen / 1 zone | Box with mode + current at every PF port, list with bars |
-| Half / quarter | List P1–P4 with mode, current and bar |
-| Top bar / small | Voltage, power and 4 bars in the mode colours |
+| Full screen / 1 zone | Box with mode + current at every PF port, servo header with its power, list with bars + header / external power |
+| Half / quarter | List P1–P4 with mode, current and bar + header / external power |
+| Top bar / small | Voltage, power, 4 bars in the mode colours + header (green) and external (purple) |
 
 Options: **MaxA** (current for a full bar, 0.1 A steps), **Watt** (power instead of current),
 **View** (0 automatic, 1 always list, 2 always small).
